@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { TAX_CATEGORY_IDS } from "./t2125";
+import { TAG_COLOR_KEYS } from "@/app/library/tag-colors";
 
 const trimmed = z.string().trim();
 const optionalText = trimmed.max(2000).optional().or(z.literal("").transform(() => undefined));
@@ -120,6 +121,8 @@ export const outboundSchema = z.object({
   eventName: optionalText,
   eventDate: isoDate.optional().or(z.literal("").transform(() => undefined)),
   venue: optionalText,
+  /** Shown top-right on the PDF; defaults to today (back-date late invoices). */
+  issueDate: isoDate.optional().or(z.literal("").transform(() => undefined)),
   description: trimmed.min(1, "Required").max(500),
   amount: z
     .number({ invalid_type_error: "Enter a number" })
@@ -171,6 +174,16 @@ export const invoicePatchSchema = z
       .nullable()
       .optional(),
     notes: trimmed.max(2000).optional(),
+    // PDF-only fields of generated outbound invoices (see pdfArgs on the
+    // library entry). Editing any detail re-renders the PDF on file.
+    issueDate: isoDate.optional(),
+    dueDate: isoDate.or(z.literal("")).optional(),
+    clientAddress: trimmed.max(2000).optional(),
+    venue: trimmed.max(2000).optional(),
+    paymentInstructions: trimmed.max(2000).optional(),
+    /** Generated invoices from before pdfArgs were stored: opt in to
+     * rebuilding the PDF from the entry's details. */
+    rebuildPdf: z.boolean().optional(),
   })
   .refine((d) => Object.values(d).some((v) => v !== undefined), {
     message: "Nothing to update",
@@ -185,3 +198,39 @@ export const categoryTagSchema = z.object({
     .string()
     .refine((v) => TAX_CATEGORY_IDS.includes(v), "Unknown category"),
 });
+
+/** Local library → colour a grouping tag (null resets to the default). */
+export const tagColorSchema = z.object({
+  name: trimmed.min(1).max(40),
+  color: z
+    .string()
+    .refine((v) => TAG_COLOR_KEYS.includes(v), "Unknown colour")
+    .nullable(),
+});
+
+/**
+ * Local library → a one-off invoice PDF that is NOT filed in the library.
+ * Everything is optional so it can also print a blank template. Arrives as
+ * form data (a plain form POST into a new window), hence the string amount.
+ */
+export const scratchInvoiceSchema = z.object({
+  fromName: optionalText,
+  fromDetails: optionalText,
+  billToName: optionalText,
+  billToDetails: optionalText,
+  invoiceNumber: optionalText,
+  issueDate: isoDate.optional().or(z.literal("").transform(() => undefined)),
+  dueDate: isoDate.optional().or(z.literal("").transform(() => undefined)),
+  eventName: optionalText,
+  eventDate: isoDate.optional().or(z.literal("").transform(() => undefined)),
+  venue: optionalText,
+  description: optionalText,
+  amount: z.preprocess(
+    (v) => (v === "" || v == null ? undefined : Number(v)),
+    z.number({ invalid_type_error: "Enter a number" }).nonnegative().max(1_000_000).optional(),
+  ),
+  paymentInstructions: optionalText,
+  notes: optionalText,
+});
+
+export type ScratchInvoiceInput = z.infer<typeof scratchInvoiceSchema>;

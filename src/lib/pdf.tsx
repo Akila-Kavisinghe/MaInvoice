@@ -148,7 +148,8 @@ interface InvoiceProps {
   description: string;
   /** Muted second line under the description in the line-item table. */
   descriptionDetail?: string;
-  amount: number;
+  /** Absent only on scratch invoices — the amount cells print blank. */
+  amount?: number;
   paymentMethod?: string;
   paymentInstructions?: string;
   notes?: string;
@@ -170,9 +171,10 @@ function InvoiceDocument(props: InvoiceProps) {
     paymentInstructions,
     notes,
   } = props;
+  const money = typeof amount === "number" ? formatMoney(amount) : "";
   return (
     <Document
-      title={`Invoice ${invoiceNumber}`}
+      title={invoiceNumber ? `Invoice ${invoiceNumber}` : "Invoice"}
       author={from.name}
       subject={event ? `Invoice for ${event.name}` : `Invoice ${invoiceNumber}`}
     >
@@ -182,7 +184,7 @@ function InvoiceDocument(props: InvoiceProps) {
           <Text style={styles.title}>INVOICE</Text>
           <View style={styles.metaTable}>
             <MetaRow label="Invoice #" value={invoiceNumber} />
-            <MetaRow label="Issue date" value={formatDate(issueDate)} />
+            {issueDate ? <MetaRow label="Issue date" value={formatDate(issueDate)} /> : null}
             {dueDate ? <MetaRow label="Due date" value={formatDate(dueDate)} /> : null}
           </View>
         </View>
@@ -233,7 +235,7 @@ function InvoiceDocument(props: InvoiceProps) {
               </Text>
             ) : null}
           </View>
-          <Text style={styles.colAmount}>{formatMoney(amount)}</Text>
+          <Text style={styles.colAmount}>{money}</Text>
         </View>
 
         {/* Totals */}
@@ -241,11 +243,11 @@ function InvoiceDocument(props: InvoiceProps) {
           <View style={styles.totalsBox}>
             <View style={styles.totalRow}>
               <Text style={{ color: COLORS.muted }}>Subtotal</Text>
-              <Text>{formatMoney(amount)}</Text>
+              <Text>{money}</Text>
             </View>
             <View style={styles.grandRow}>
               <Text style={styles.grandLabel}>Total due</Text>
-              <Text style={styles.grandValue}>{formatMoney(amount)}</Text>
+              <Text style={styles.grandValue}>{money}</Text>
             </View>
           </View>
         </View>
@@ -273,8 +275,9 @@ function InvoiceDocument(props: InvoiceProps) {
         ) : null}
 
         <Text style={styles.footer} fixed>
-          Invoice {invoiceNumber} · {from.name}
-          {event ? ` · ${event.name}` : ""}
+          {["Invoice", invoiceNumber].filter(Boolean).join(" ")}
+          {from.name ? ` · ${from.name}` : ""}
+          {event?.name ? ` · ${event.name}` : ""}
           {"  ·  Generated with WONDERvoice"}
         </Text>
       </Page>
@@ -335,6 +338,8 @@ export interface OutboundPdfArgs {
   eventName?: string;
   eventDate?: string;
   venue?: string;
+  /** yyyy-mm-dd shown top-right; defaults to today. */
+  issueDate?: string;
   description: string;
   amount: number;
   dueDate?: string;
@@ -342,11 +347,14 @@ export interface OutboundPdfArgs {
   notes?: string;
 }
 
-/** Outbound: the user's business (From) bills a client (Bill To). */
+/**
+ * Outbound: the user's business (From) bills a client (Bill To). The args are
+ * also stored on the library entry (pdfArgs) so an edit can re-render it.
+ */
 export async function renderOutboundInvoicePdf(
   args: OutboundPdfArgs,
 ): Promise<Buffer> {
-  const issueDate = new Date().toISOString().slice(0, 10);
+  const issueDate = args.issueDate || new Date().toISOString().slice(0, 10);
   const fromLines = [
     ...(args.business.address ? args.business.address.split("\n") : []),
     ...(args.business.phone ? [args.business.phone] : []),
@@ -375,6 +383,51 @@ export async function renderOutboundInvoicePdf(
           ? `${args.eventName} — ${formatDate(args.eventDate)}`
           : undefined
       }
+      amount={args.amount}
+      paymentInstructions={args.paymentInstructions}
+      notes={args.notes}
+    />,
+  );
+}
+
+export interface ScratchPdfArgs {
+  fromName?: string;
+  /** Free-form lines under the From name (address, email, tax #…). */
+  fromDetails?: string;
+  billToName?: string;
+  billToDetails?: string;
+  invoiceNumber?: string;
+  issueDate?: string;
+  dueDate?: string;
+  eventName?: string;
+  eventDate?: string;
+  venue?: string;
+  description?: string;
+  amount?: number;
+  paymentInstructions?: string;
+  notes?: string;
+}
+
+/**
+ * A one-off invoice that is never filed: every field is free-form and
+ * optional, so leaving everything empty prints a blank template.
+ */
+export async function renderScratchInvoicePdf(args: ScratchPdfArgs): Promise<Buffer> {
+  const lines = (s?: string) => (s ? s.split("\n").filter((l) => l.trim()) : []);
+  const hasEvent = !!(args.eventName || args.eventDate || args.venue);
+  return renderToBuffer(
+    <InvoiceDocument
+      invoiceNumber={args.invoiceNumber ?? ""}
+      issueDate={args.issueDate ?? ""}
+      dueDate={args.dueDate}
+      from={{ name: args.fromName ?? "", lines: lines(args.fromDetails) }}
+      billTo={{ name: args.billToName ?? "", lines: lines(args.billToDetails) }}
+      event={
+        hasEvent
+          ? { name: args.eventName ?? "", date: args.eventDate ?? "", venue: args.venue }
+          : undefined
+      }
+      description={args.description ?? ""}
       amount={args.amount}
       paymentInstructions={args.paymentInstructions}
       notes={args.notes}

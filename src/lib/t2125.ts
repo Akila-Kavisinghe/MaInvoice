@@ -10,7 +10,9 @@
  * Capital assets are deliberately separated: equipment with lasting value
  * (instruments, computers, PA systems…) is generally NOT fully expensed in
  * the purchase year — it's depreciated via Capital Cost Allowance (CCA).
- * This app only flags "this may be a capital asset"; it does not compute CCA.
+ * Each purchase is filed under its CCA class (Class 8, Class 12, …) so the
+ * year's additions can be read straight into Area A of the form. This app
+ * only tracks which class an asset belongs to; it does not compute CCA.
  */
 
 export interface TaxCategory {
@@ -20,6 +22,12 @@ export interface TaxCategory {
   line: string;
   /** Capital assets are reported via CCA (Area A), not as a current expense. */
   capital?: boolean;
+  /** CCA class number, e.g. "8". Unset on the generic "class not set" bucket. */
+  ccaClass?: string;
+  /** Declining-balance rate for the class, shown as a reminder only. */
+  ccaRate?: string;
+  /** What typically belongs in the class — shown as a hint in the UI. */
+  hint?: string;
 }
 
 export const TAX_CATEGORIES: TaxCategory[] = [
@@ -42,8 +50,62 @@ export const TAX_CATEGORIES: TaxCategory[] = [
   { id: "delivery-freight", label: "Delivery / Freight", line: "9275" },
   { id: "motor-vehicle", label: "Motor Vehicle Expenses", line: "9281" },
   { id: "other", label: "Other Expenses", line: "9270" },
-  { id: "capital-assets", label: "Capital Assets (CCA)", line: "9936", capital: true },
+  // Capital assets, one entry per CCA class. Additions go in Area A; the
+  // resulting CCA claim lands on line 9936.
+  {
+    id: "capital-class-8",
+    label: "Capital Asset — Class 8",
+    line: "9936",
+    capital: true,
+    ccaClass: "8",
+    ccaRate: "20%",
+    hint: "Instruments, amps, PA, pedals, cases and other equipment or furniture not in another class; also tools costing $500 or more",
+  },
+  {
+    id: "capital-class-12",
+    label: "Capital Asset — Class 12",
+    line: "9936",
+    capital: true,
+    ccaClass: "12",
+    ccaRate: "100%",
+    hint: "Tools costing less than $500 each (hand tools, hand-held power tools); being under $500 alone does not make gear Class 12",
+  },
+  {
+    id: "capital-class-10",
+    label: "Capital Asset — Class 10",
+    line: "9936",
+    capital: true,
+    ccaClass: "10",
+    ccaRate: "30%",
+    hint: "Motor vehicles",
+  },
+  {
+    id: "capital-class-50",
+    label: "Capital Asset — Class 50",
+    line: "9936",
+    capital: true,
+    ccaClass: "50",
+    ccaRate: "55%",
+    hint: "Computers, tablets and their system software",
+  },
+  // The original single bucket: kept so already-filed invoices stay valid,
+  // and as the place for assets whose class hasn't been decided yet.
+  {
+    id: "capital-assets",
+    label: "Capital Asset — class not set",
+    line: "9936",
+    capital: true,
+    hint: "Pick a CCA class once you know which one applies",
+  },
 ];
+
+export const EXPENSE_CATEGORIES = TAX_CATEGORIES.filter((c) => !c.capital);
+export const CAPITAL_CATEGORIES = TAX_CATEGORIES.filter((c) => c.capital);
+
+/** Dropdown text for a category: capital ones carry their CCA rate. */
+export function taxCategoryOptionLabel(c: TaxCategory): string {
+  return c.ccaRate ? `${c.label} (${c.ccaRate})` : c.label;
+}
 
 export const TAX_CATEGORY_IDS = TAX_CATEGORIES.map((c) => c.id);
 

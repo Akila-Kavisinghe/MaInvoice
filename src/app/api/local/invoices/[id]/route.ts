@@ -8,7 +8,8 @@ import {
   hasInvoiceDir,
   updateInvoice,
 } from "@/lib/library";
-import { resolveRemoteSync } from "@/lib/local-settings";
+import { resolveBusiness, resolveRemoteSync } from "@/lib/local-settings";
+import { renderOutboundInvoicePdf } from "@/lib/pdf";
 import { invoicePatchSchema } from "@/lib/validation";
 
 export const runtime = "nodejs";
@@ -44,7 +45,8 @@ export async function GET(
 /**
  * Toggle row flags (emailReceived, paid), set the tax category, or edit the
  * invoice details. An event name/date edit also re-files the PDF into the
- * matching "<year>/<date event>" folder.
+ * matching "<year>/<date event>" folder, and a detail edit on an invoice
+ * generated here re-renders its PDF so the file matches.
  */
 export async function PATCH(
   req: Request,
@@ -68,7 +70,10 @@ export async function PATCH(
   }
 
   const { id } = await params;
-  const entry = await updateInvoice(id, parsed.data);
+  const entry = await updateInvoice(id, parsed.data, {
+    render: renderOutboundInvoicePdf,
+    business: resolveBusiness(),
+  });
   if (!entry) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }

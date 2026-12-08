@@ -2,7 +2,8 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { resolveInvoiceDir } from "./local-settings";
-import { sanitizeForFilename } from "./format";
+import { invoiceFilename, sanitizeForFilename } from "./format";
+import type { OutboundPdfArgs } from "./pdf";
 
 /**
  * Local invoice library (LOCAL_MODE only).
@@ -61,8 +62,8 @@ export interface LibraryEntry {
   /**
    * T2125 reporting category (expense-side entries only — outbound invoices
    * are income), assigned manually by the user. See src/lib/t2125.ts.
-   * "capital-assets" marks purchases that may need CCA treatment instead of
-   * full expensing.
+   * The "capital-*" ids mark purchases depreciated under a CCA class
+   * (Class 8, Class 12, …) instead of being fully expensed.
    */
   taxCategory?: string;
   /**
@@ -73,6 +74,13 @@ export interface LibraryEntry {
   categoryTag?: string;
   /** Free-form grouping tags ("Summer Tour 2026") for slicing expenses. */
   eventTags?: string[];
+  /**
+   * Generated outbound invoices only: everything the PDF was rendered from
+   * (incl. a snapshot of the business details at the time). Detail edits are
+   * applied here too and the PDF on file is re-rendered, so the document
+   * always matches the row. Absent on invoices generated before this existed.
+   */
+  pdfArgs?: OutboundPdfArgs;
   addedAt: string; // ISO timestamp
 }
 
@@ -88,6 +96,7 @@ export interface LibraryMeta {
   contactEmail?: string;
   contactName?: string;
   pendingId?: string;
+  pdfArgs?: OutboundPdfArgs;
 }
 
 interface Manifest {
@@ -435,12 +444,26 @@ export async function updateInvoice(
     invoiceNumber?: string;
     amount?: number | null;
     notes?: string;
+    // PDF-only fields (generated outbound invoices).
+    issueDate?: string;
+    dueDate?: string;
+    clientAddress?: string;
+    venue?: string;
+    paymentInstructions?: string;
+    rebuildPdf?: boolean;
+  },
+  pdf?: {
+    /** Renders a generated invoice's PDF from its (updated) pdfArgs. */
+    render: (args: OutboundPdfArgs) => Promise<Buffer>;
+    /** Issuer for legacy invoices rebuilt without a stored snapshot. */
+    business: OutboundPdfArgs["business"];
   },
 ): Promise<LibraryEntry | null> {
   return chained(async () => {
     const manifest = await readManifestRaw();
     const entry = manifest.invoices[id];
     if (!entry) return null;
+    const before = { ...entry };
     if (typeof patch.emailReceived === "boolean") {
       entry.emailReceived = patch.emailReceived;
     }
@@ -482,6 +505,8 @@ export async function updateInvoice(
     if (patch.amount !== undefined) entry.amount = patch.amount ?? undefined;
     if (patch.notes !== undefined) entry.notes = patch.notes || undefined;
 
+    const pdfChanged = applyPdfPatch(entry, before, patch, pdf?.business);
+
     // Detail edits re-file AND re-name: the folder derives from the event
     // ("<year>/<date event>/"), the filename from who/event/date. Best-effort:
     // if a move fails the entry keeps its old working path — metadata is
@@ -503,8 +528,11 @@ export async function updateInvoice(
       const newDir = await actualCaseRelDir(wantedDir);
       const ext = path.posix.extname(entry.relPath);
       const oldBase = path.posix.basename(entry.relPath, ext);
-      const newBase =
-        entry.source === "generated" ? oldBase : canonicalBasename(entry, oldBase);
+      const newBase = entry.pdfArgs
+        ? generatedBasename(entry.pdfArgs, entry.eventDate)
+        : entry.source === "generated"
+          ? oldBase
+          : canonicalBasename(entry, oldBase);
       const dirChanged = newDir.toLowerCase() !== oldDir.toLowerCase();
 
       if (dirChanged || newBase !== oldBase) {
@@ -548,9 +576,117 @@ export async function updateInvoice(
       }
     }
 
+    // Re-render AFTER any re-file so the new PDF lands at the final path.
+    if (pdfChanged && pdf && entry.pdfArgs) {
+      await fs.writeFile(resolveSafe(entry.relPath), await pdf.render(entry.pdfArgs));
+    }
+
     await writeManifest(manifest);
     return entry;
   });
+}
+
+/** Same name the outbound route gives a freshly generated PDF (sans .pdf). */
+function generatedBasename(a: OutboundPdfArgs, entryEventDate?: string): string {
+  const name = invoiceFilename(
+    a.business.name,
+    a.eventName ?? a.clientName,
+    a.eventDate ?? entryEventDate ?? new Date().toISOString().slice(0, 10),
+  );
+  return sanitizeSegment(name.replace(/\.pdf$/i, ""));
+}
+
+/**
+ * Carry a detail edit into a generated invoice's pdfArgs. Only fields whose
+ * value actually CHANGED are copied: the edit form resubmits every field, and
+ * the row can legitimately differ from the PDF (an outbound invoice without
+ * an event date still files under today's date; descriptions are capped
+ * shorter on the row than on the PDF). Returns true if the PDF needs a
+ * re-render.
+ */
+function applyPdfPatch(
+  entry: LibraryEntry,
+  before: LibraryEntry,
+  patch: Parameters<typeof updateInvoice>[1],
+  business: OutboundPdfArgs["business"] | undefined,
+): boolean {
+  const generatedOutbound = entry.source === "generated" && entry.direction === "outbound";
+  if (!generatedOutbound) return false;
+
+  let rebuilt = false;
+  if (!entry.pdfArgs) {
+    if (!patch.rebuildPdf || !business) return false;
+    // Legacy invoice: reconstruct from the row. Fields that were only on the
+    // PDF (address, venue, due date…) come from this same patch, if given.
+    entry.pdfArgs = {
+      invoiceNumber: before.invoiceNumber ?? "",
+      business,
+      clientName: before.contactName ?? "",
+      clientEmail: before.contactEmail,
+      eventName: before.eventName,
+      eventDate: before.eventName ? before.eventDate : undefined,
+      issueDate: before.addedAt.slice(0, 10),
+      description: before.description ?? "",
+      amount: before.amount ?? 0,
+      notes: before.notes,
+    };
+    rebuilt = true;
+  }
+  const a = entry.pdfArgs;
+  const orUndef = (v: string) => v || undefined;
+  let changed = rebuilt;
+
+  if (patch.eventName !== undefined && patch.eventName !== (before.eventName ?? "")) {
+    a.eventName = orUndef(patch.eventName);
+    changed = true;
+  }
+  if (patch.eventDate !== undefined && patch.eventDate !== (before.eventDate ?? "")) {
+    a.eventDate = orUndef(patch.eventDate);
+    changed = true;
+  }
+  const beforeContact = before.contactName ?? before.bandmateName ?? "";
+  if (patch.contactName !== undefined && patch.contactName !== beforeContact) {
+    a.clientName = patch.contactName;
+    changed = true;
+  }
+  if (patch.contactEmail !== undefined && patch.contactEmail !== (before.contactEmail ?? "")) {
+    a.clientEmail = orUndef(patch.contactEmail);
+    changed = true;
+  }
+  if (
+    patch.invoiceNumber !== undefined &&
+    patch.invoiceNumber !== (before.invoiceNumber ?? "")
+  ) {
+    a.invoiceNumber = patch.invoiceNumber;
+    changed = true;
+  }
+  if (typeof patch.amount === "number" && patch.amount !== before.amount) {
+    a.amount = patch.amount;
+    changed = true;
+  }
+  if (patch.description !== undefined && patch.description !== (before.description ?? "")) {
+    a.description = patch.description;
+    changed = true;
+  }
+  if (patch.notes !== undefined && patch.notes !== (before.notes ?? "")) {
+    a.notes = orUndef(patch.notes);
+    changed = true;
+  }
+
+  // PDF-only fields: compare against the stored args.
+  const pdfOnly = ["dueDate", "clientAddress", "venue", "paymentInstructions"] as const;
+  for (const k of pdfOnly) {
+    const v = patch[k];
+    if (v !== undefined && v !== (a[k] ?? "")) {
+      a[k] = orUndef(v);
+      changed = true;
+    }
+  }
+  if (patch.issueDate && patch.issueDate !== a.issueDate) {
+    a.issueDate = patch.issueDate;
+    changed = true;
+  }
+  return changed;
 }
 
 /** Look up one entry without touching its file. */

@@ -5,7 +5,10 @@ import { Banner, Button, Card, Input, Label, Textarea } from "@/components/ui";
 import { gmailWebUrl, mailtoUrl } from "@/lib/email-links";
 import type { Contact, LibraryEntry } from "./lib-types";
 
+const today = () => new Date().toLocaleDateString("en-CA"); // local yyyy-mm-dd
+
 const EMPTY = {
+  issueDate: "",
   clientName: "",
   clientEmail: "",
   clientAddress: "",
@@ -36,7 +39,7 @@ export default function OutboundForm({
   eventNames?: string[];
   onCreated: () => void;
 }) {
-  const [form, setForm] = useState(EMPTY);
+  const [form, setForm] = useState(() => ({ ...EMPTY, issueDate: today() }));
   const [picked, setPicked] = useState(NEW_CLIENT);
   const [saveContact, setSaveContact] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -88,7 +91,7 @@ export default function OutboundForm({
         return;
       }
       setCreated(data);
-      setForm(EMPTY);
+      setForm({ ...EMPTY, issueDate: today() });
       setPicked(NEW_CLIENT);
       onCreated();
     } catch {
@@ -210,6 +213,16 @@ export default function OutboundForm({
                 placeholder="0.00"
               />
             </div>
+          </div>
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <Label hint="(back-date if late)">Issue date</Label>
+            <Input
+              type="date"
+              value={form.issueDate}
+              onChange={(e) => update("issueDate", e.target.value)}
+            />
           </div>
           <div>
             <Label hint="(optional)">Due date</Label>

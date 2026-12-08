@@ -7,6 +7,7 @@ import type { BusinessInfo, Contact } from "../lib-types";
 import OutboundForm from "../OutboundForm";
 import LinkForm from "../LinkForm";
 import UploadCard from "../UploadCard";
+import ScratchForm from "../ScratchForm";
 
 type Step =
   | "direction" // inbound or outbound?
@@ -15,7 +16,8 @@ type Step =
   | "outbound"
   | "outbound-upload"
   | "link"
-  | "upload";
+  | "upload"
+  | "scratch"; // one-off PDF, not filed
 
 const EMPTY_BUSINESS: BusinessInfo = {
   name: "",
@@ -29,6 +31,7 @@ const EMPTY_BUSINESS: BusinessInfo = {
  * Guided flow: first pick the direction of money, then the tool that fits.
  *   Outbound → generate a PDF invoice to a client.
  *   Inbound  → create a link for the sender, or upload a PDF you have.
+ *   Blank    → a one-off PDF that isn't filed (works without a folder too).
  */
 export default function CreateFlow({ hasFolder }: { hasFolder: boolean }) {
   const [step, setStep] = useState<Step>("direction");
@@ -63,7 +66,17 @@ export default function CreateFlow({ hasFolder }: { hasFolder: boolean }) {
       .catch(() => {});
   }, []);
 
-  if (!hasFolder) {
+  const scratchLink = (
+    <button
+      type="button"
+      onClick={() => setStep("scratch")}
+      className="mt-4 rounded-lg px-2.5 py-1.5 text-sm font-medium text-accent hover:bg-elev"
+    >
+      Or make a one-off blank invoice (not saved) →
+    </button>
+  );
+
+  if (!hasFolder && step !== "scratch") {
     return (
       <>
         <h1 className="text-2xl font-semibold text-ink">Create an invoice</h1>
@@ -76,6 +89,7 @@ export default function CreateFlow({ hasFolder }: { hasFolder: boolean }) {
             .
           </Banner>
         </div>
+        {scratchLink}
       </>
     );
   }
@@ -111,6 +125,14 @@ export default function CreateFlow({ hasFolder }: { hasFolder: boolean }) {
               onClick={() => setStep("outbound-how")}
             />
           </div>
+          {scratchLink}
+        </>
+      ) : null}
+
+      {step === "scratch" ? (
+        <>
+          {back("direction", "Back")}
+          <ScratchForm business={business} />
         </>
       ) : null}
 

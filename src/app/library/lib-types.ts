@@ -23,6 +23,15 @@ export interface LibraryEntry {
   categoryTag?: string;
   /** Free-form grouping tags. */
   eventTags?: string[];
+  /** Generated outbound invoices: what the PDF is rendered from. Edits
+   * re-render it. Absent on invoices generated before this existed. */
+  pdfArgs?: {
+    issueDate?: string;
+    dueDate?: string;
+    clientAddress?: string;
+    venue?: string;
+    paymentInstructions?: string;
+  };
   /** Set while a copy of this synced invoice still exists on the website. */
   pendingId?: string;
   addedAt: string;

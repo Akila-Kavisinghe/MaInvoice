@@ -4,9 +4,17 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { Banner, Card, Input, Label } from "@/components/ui";
 import { displayMoney, formatDate } from "@/lib/format";
-import { TAX_CATEGORIES, effectiveTaxCategoryId, taxCategoryById } from "@/lib/t2125";
+import {
+  CAPITAL_CATEGORIES,
+  EXPENSE_CATEGORIES,
+  TAX_CATEGORIES,
+  effectiveTaxCategoryId,
+  taxCategoryById,
+  taxCategoryOptionLabel,
+} from "@/lib/t2125";
 import type { CategoryTag, LibraryEntry } from "../lib-types";
 import { tagColorClasses } from "../tag-colors";
+import { useTagColors } from "../useTagColors";
 
 /** Calendar year an entry belongs to: the event date, else when it was filed. */
 function entryYear(e: LibraryEntry): string {
@@ -25,6 +33,7 @@ export default function TaxesView() {
   const [year, setYear] = useState<string>(String(new Date().getFullYear()));
   const [open, setOpen] = useState<string | null>(null);
   const [hideAmounts, setHideAmounts] = useState(false);
+  const tagColors = useTagColors();
 
   const load = useCallback(() => {
     fetch("/api/local/invoices")
@@ -74,6 +83,7 @@ export default function TaxesView() {
     (e) => !taxCategoryById(effectiveTaxCategoryId(e, tagMap)),
   );
   const totalCurrent = sum(currentGroups.flatMap((g) => g.entries));
+  const totalCapital = sum(capitalGroups.flatMap((g) => g.entries));
 
   // "What goes where": expenses sliced by grouping tag. An invoice with two
   // tags appears under both — these are views, not accounting buckets.
@@ -131,6 +141,7 @@ export default function TaxesView() {
     title: React.ReactNode,
     line: string | null,
     entries: LibraryEntry[],
+    note?: string,
   ) => (
     <Card key={key} className="p-4">
       <button
@@ -144,6 +155,7 @@ export default function TaxesView() {
             {line ? `T2125 line ${line} · ` : ""}
             {entries.length} entr{entries.length === 1 ? "y" : "ies"}
           </p>
+          {note ? <p className="mt-0.5 text-xs text-dim">{note}</p> : null}
         </div>
         <span className="shrink-0 text-base font-semibold text-slate-800">
           {displayMoney(sum(entries), hideAmounts)}
@@ -239,17 +251,34 @@ export default function TaxesView() {
       {/* Capital assets — separated on purpose */}
       {capitalGroups.length > 0 ? (
         <div className="mt-6">
-          <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-400">
-            Capital assets (CCA)
-          </h2>
+          <div className="flex items-baseline justify-between">
+            <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-400">
+              Capital assets (CCA)
+            </h2>
+            <span className="text-sm font-semibold text-slate-800">
+              Additions {displayMoney(totalCapital, hideAmounts)}
+            </span>
+          </div>
           <p className="mt-1 text-xs text-dim">
             Equipment with lasting value is generally depreciated via Capital
             Cost Allowance rather than fully expensed in the purchase year —
-            these are kept out of the expense total above. Confirm treatment
-            with your accountant.
+            these are kept out of the expense total above. Each class below is
+            this year&apos;s additions for Area A of the T2125; the rate is
+            the class maximum, not a calculated claim. Confirm treatment with
+            your accountant.
           </p>
           <div className="mt-2 space-y-2">
-            {capitalGroups.map((g) => groupCard(g.cat.id, g.cat.label, g.cat.line, g.entries))}
+            {capitalGroups.map((g) =>
+              groupCard(
+                g.cat.id,
+                g.cat.ccaClass
+                  ? `Class ${g.cat.ccaClass} · ${g.cat.ccaRate} rate`
+                  : "Class not set",
+                g.cat.line,
+                g.entries,
+                g.cat.hint,
+              ),
+            )}
           </div>
         </div>
       ) : null}
@@ -269,7 +298,7 @@ export default function TaxesView() {
               groupCard(
                 `tag:${g.name}`,
                 <span
-                  className={`inline-block rounded-full px-2.5 py-0.5 text-sm font-semibold ${tagColorClasses(g.name)}`}
+                  className={`inline-block rounded-full px-2.5 py-0.5 text-sm font-semibold ${tagColorClasses(g.name, tagColors)}`}
                 >
                   {g.name}
                 </span>,
@@ -352,11 +381,20 @@ function CategoryTagManager({
                     onChange={(e) => save(t.name, e.target.value)}
                     className="rounded-lg border border-hair bg-elev px-2 py-1 text-xs text-ink outline-none focus:border-accent"
                   >
-                    {TAX_CATEGORIES.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.label}
-                      </option>
-                    ))}
+                    <optgroup label="T2125 categories">
+                      {EXPENSE_CATEGORIES.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </optgroup>
+                    <optgroup label="Capital assets (CCA)">
+                      {CAPITAL_CATEGORIES.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {taxCategoryOptionLabel(c)}
+                        </option>
+                      ))}
+                    </optgroup>
                   </select>
                   <button
                     type="button"
@@ -421,11 +459,20 @@ function CategoryTagManager({
               onChange={(e) => setCategory(e.target.value)}
               className="w-full rounded-[10px] border border-hair bg-elev px-3.5 py-3 text-ink outline-none transition focus:border-accent"
             >
-              {TAX_CATEGORIES.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.label}
-                </option>
-              ))}
+              <optgroup label="T2125 categories">
+                {EXPENSE_CATEGORIES.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.label}
+                  </option>
+                ))}
+              </optgroup>
+              <optgroup label="Capital assets (CCA)">
+                {CAPITAL_CATEGORIES.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {taxCategoryOptionLabel(c)}
+                  </option>
+                ))}
+              </optgroup>
             </select>
           </div>
           <button

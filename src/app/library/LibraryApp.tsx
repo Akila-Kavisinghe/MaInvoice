@@ -4,9 +4,16 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Banner, Button, Card, Input, Label, Textarea } from "@/components/ui";
 import { HIDDEN_MONEY, displayMoney } from "@/lib/format";
-import { TAX_CATEGORIES, effectiveTaxCategoryId, taxCategoryById } from "@/lib/t2125";
+import {
+  CAPITAL_CATEGORIES,
+  EXPENSE_CATEGORIES,
+  effectiveTaxCategoryId,
+  taxCategoryById,
+  taxCategoryOptionLabel,
+} from "@/lib/t2125";
 import type { CategoryTag, Contact, LibraryEntry, RemoteInfo } from "./lib-types";
-import { tagColorClasses } from "./tag-colors";
+import { TAG_COLORS, tagColorClasses, tagColorKey } from "./tag-colors";
+import { chooseTagColor, useTagColors } from "./useTagColors";
 import FolderPicker from "./FolderPicker";
 import { SYNCED_EVENT } from "./SyncButton";
 
@@ -382,6 +389,7 @@ function InvoiceRow({
   const [markingPaid, setMarkingPaid] = useState(false);
   const [paidReasonDraft, setPaidReasonDraft] = useState("");
   const receiptRef = useRef<HTMLInputElement>(null);
+  const tagColors = useTagColors();
   const filename = invoice.relPath.split("/").pop() ?? invoice.relPath;
   const inbound = invoice.direction !== "outbound";
 
@@ -517,6 +525,8 @@ function InvoiceRow({
     invoice,
     Object.fromEntries(categoryTags.map((t) => [t.name, t.taxCategory])),
   );
+  const effectiveCat = taxCategoryById(effectiveCategory);
+  const capitalCategory = effectiveCat?.capital ? effectiveCat : undefined;
 
   const shortDate = invoice.eventDate
     ? new Date(`${invoice.eventDate}T12:00:00`).toLocaleDateString("en-CA", {
@@ -575,7 +585,7 @@ function InvoiceRow({
               {invoice.eventTags!.map((t) => (
                 <span
                   key={t}
-                  className={`rounded-full px-1.5 text-[10px] font-medium ${tagColorClasses(t)}`}
+                  className={`rounded-full px-1.5 text-[10px] font-medium ${tagColorClasses(t, tagColors)}`}
                 >
                   {t}
                 </span>
@@ -900,20 +910,31 @@ function InvoiceRow({
                   </optgroup>
                 ) : null}
                 <optgroup label="T2125 categories">
-                  {TAX_CATEGORIES.map((c) => (
+                  {EXPENSE_CATEGORIES.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.label}
                     </option>
                   ))}
                 </optgroup>
+                <optgroup label="Capital assets (CCA)">
+                  {CAPITAL_CATEGORIES.map((c) => (
+                    <option key={c.id} value={c.id} title={c.hint}>
+                      {taxCategoryOptionLabel(c)}
+                    </option>
+                  ))}
+                </optgroup>
               </select>
             ) : null}
-            {inbound && taxCategoryById(effectiveCategory)?.capital ? (
+            {inbound && capitalCategory ? (
               <span
                 className="rounded-lg bg-danger/10 px-2 py-1 text-xs font-medium text-danger"
-                title="Equipment with lasting value is usually depreciated (CCA), not fully expensed in the purchase year."
+                title={`Depreciated via CCA, not fully expensed in the purchase year.${
+                  capitalCategory.hint ? ` ${capitalCategory.hint}.` : ""
+                }`}
               >
-                Possible capital asset
+                {capitalCategory.ccaClass
+                  ? `Capital asset · Class ${capitalCategory.ccaClass}`
+                  : "Capital asset · pick a class"}
               </span>
             ) : null}
             {!knownContact && invoice.contactEmail ? (
@@ -947,6 +968,7 @@ function InvoiceRow({
           {/* Grouping tags: chips + adder */}
           <EventTagEditor
             tags={invoice.eventTags ?? []}
+            colors={tagColors}
             suggestions={allEventTags}
             busy={busy}
             onChange={(eventTags) => patch({ eventTags })}
@@ -1031,21 +1053,25 @@ function InvoiceRow({
 
 /**
  * Chips for an invoice's grouping tags, with a small inline adder that
- * suggests tags already in use elsewhere.
+ * suggests tags already in use elsewhere. Clicking a chip's name opens a
+ * colour picker — the colour belongs to the tag, so it changes everywhere.
  */
 function EventTagEditor({
   tags,
+  colors,
   suggestions,
   busy,
   onChange,
 }: {
   tags: string[];
+  colors: Record<string, string>;
   suggestions: string[];
   busy: boolean;
   onChange: (tags: string[]) => void;
 }) {
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState("");
+  const [coloring, setColoring] = useState<string | null>(null);
   const datalistId = useRef(`tags-${Math.random().toString(36).slice(2)}`);
 
   function commit() {
@@ -1056,13 +1082,22 @@ function EventTagEditor({
   }
 
   return (
+    <>
     <div className="mt-2 flex flex-wrap items-center gap-1.5">
       {tags.map((t) => (
         <span
           key={t}
-          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${tagColorClasses(t)}`}
+          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${tagColorClasses(t, colors)} ${
+            coloring === t ? "ring-1 ring-current" : ""
+          }`}
         >
-          {t}
+          <button
+            type="button"
+            onClick={() => setColoring((c) => (c === t ? null : t))}
+            title={`Change the colour of ${t}`}
+          >
+            {t}
+          </button>
           <button
             type="button"
             disabled={busy}
@@ -1113,12 +1148,50 @@ function EventTagEditor({
           ))}
       </datalist>
     </div>
+    {coloring && tags.includes(coloring) ? (
+      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+        <span className="text-xs text-dim">Colour for {coloring}:</span>
+        {TAG_COLORS.map((c) => {
+          const active = tagColorKey(coloring, colors) === c.key;
+          return (
+            <button
+              key={c.key}
+              type="button"
+              onClick={() => {
+                chooseTagColor(coloring, c.key);
+                setColoring(null);
+              }}
+              title={c.label}
+              aria-label={c.label}
+              className={`h-5 w-5 rounded-full ${c.swatch} transition hover:scale-110 ${
+                active ? "ring-2 ring-ink ring-offset-1 ring-offset-panel" : ""
+              }`}
+            />
+          );
+        })}
+        {colors[coloring] ? (
+          <button
+            type="button"
+            onClick={() => {
+              chooseTagColor(coloring, null);
+              setColoring(null);
+            }}
+            className="rounded-full px-2 py-0.5 text-xs font-medium text-muted hover:bg-elev hover:text-ink"
+          >
+            Reset
+          </button>
+        ) : null}
+      </div>
+    ) : null}
+    </>
   );
 }
 
 /**
  * Inline editor for an invoice's details. Saving an event name/date change
- * also re-files the PDF into the matching "<year>/<date event>" folder.
+ * also re-files the PDF into the matching "<year>/<date event>" folder. For
+ * invoices generated here, the PDF itself is re-rendered to match (older
+ * ones opt in, since fields that only lived on the PDF must be re-entered).
  */
 function EditDetailsForm({
   invoice,
@@ -1140,7 +1213,17 @@ function EditDetailsForm({
     invoiceNumber: invoice.invoiceNumber ?? "",
     amount: typeof invoice.amount === "number" ? String(invoice.amount) : "",
     notes: invoice.notes ?? "",
+    issueDate: invoice.pdfArgs?.issueDate ?? invoice.addedAt.slice(0, 10),
+    dueDate: invoice.pdfArgs?.dueDate ?? "",
+    clientAddress: invoice.pdfArgs?.clientAddress ?? "",
+    venue: invoice.pdfArgs?.venue ?? "",
+    paymentInstructions: invoice.pdfArgs?.paymentInstructions ?? "",
   });
+  const generated = invoice.source === "generated" && invoice.direction === "outbound";
+  const legacy = generated && !invoice.pdfArgs;
+  // Only meaningful for legacy generated invoices; new ones always re-render.
+  const [rebuild, setRebuild] = useState(false);
+  const pdfFields = generated && (!legacy || rebuild);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -1171,6 +1254,16 @@ function EditDetailsForm({
           invoiceNumber: f.invoiceNumber.trim(),
           amount,
           notes: f.notes.trim(),
+          ...(pdfFields
+            ? {
+                ...(f.issueDate ? { issueDate: f.issueDate } : {}),
+                dueDate: f.dueDate,
+                clientAddress: f.clientAddress.trim(),
+                venue: f.venue.trim(),
+                paymentInstructions: f.paymentInstructions.trim(),
+                ...(legacy ? { rebuildPdf: true } : {}),
+              }
+            : {}),
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -1270,6 +1363,70 @@ function EditDetailsForm({
           onChange={(e) => set("notes", e.target.value)}
         />
       </div>
+      {legacy ? (
+        <label className="flex items-start gap-2.5 text-sm text-dim">
+          <input
+            type="checkbox"
+            className="mt-0.5 h-4 w-4 rounded border-slate-300"
+            checked={rebuild}
+            onChange={(e) => setRebuild(e.target.checked)}
+          />
+          <span>
+            Also rebuild the PDF from these details. This invoice was made
+            before edits could update its PDF, so re-enter anything below that
+            was on the original (address, venue, due date…). Your current
+            business details become the &quot;From&quot;.
+          </span>
+        </label>
+      ) : null}
+      {pdfFields ? (
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <Label hint="(top right of the PDF)">Issue date</Label>
+            <Input
+              type="date"
+              value={f.issueDate}
+              onChange={(e) => set("issueDate", e.target.value)}
+            />
+          </div>
+          <div>
+            <Label hint="(optional)">Due date</Label>
+            <Input
+              type="date"
+              value={f.dueDate}
+              onChange={(e) => set("dueDate", e.target.value)}
+            />
+          </div>
+          <div>
+            <Label hint="(optional)">Client address</Label>
+            <Textarea
+              rows={2}
+              value={f.clientAddress}
+              onChange={(e) => set("clientAddress", e.target.value)}
+            />
+          </div>
+          <div>
+            <Label hint="(optional)">Payment instructions</Label>
+            <Textarea
+              rows={2}
+              value={f.paymentInstructions}
+              onChange={(e) => set("paymentInstructions", e.target.value)}
+            />
+          </div>
+          <div>
+            <Label hint="(optional)">Venue</Label>
+            <Input value={f.venue} onChange={(e) => set("venue", e.target.value)} />
+          </div>
+        </div>
+      ) : null}
+      {pdfFields ? (
+        <p className="text-xs text-dim">Saving re-generates the PDF on file to match.</p>
+      ) : !generated ? (
+        <p className="text-xs text-dim">
+          This PDF wasn&apos;t made in the app, so only how it&apos;s filed and
+          tracked changes — the document itself stays as received.
+        </p>
+      ) : null}
       {error ? <Banner tone="error">{error}</Banner> : null}
       <div className="flex justify-end gap-2">
         <button

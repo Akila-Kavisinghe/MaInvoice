@@ -41,13 +41,15 @@ export async function POST(req: Request) {
 
   const { saveContact, ...pdfInput } = input;
   const invoiceNumber = generateInvoiceNumber();
-  const pdf = await renderOutboundInvoicePdf({
+  const today = new Date().toISOString().slice(0, 10);
+  const pdfArgs = {
     invoiceNumber,
     business,
     ...pdfInput,
-  });
+    issueDate: input.issueDate ?? today,
+  };
+  const pdf = await renderOutboundInvoicePdf(pdfArgs);
 
-  const today = new Date().toISOString().slice(0, 10);
   const filename = invoiceFilename(
     business.name,
     input.eventName ?? input.clientName,
@@ -65,6 +67,8 @@ export async function POST(req: Request) {
     notes: input.notes,
     contactEmail: input.clientEmail,
     contactName: input.clientName,
+    // Kept so editing the row later re-renders this PDF.
+    pdfArgs,
   });
 
   // Only saved when the user opted in on the form.
