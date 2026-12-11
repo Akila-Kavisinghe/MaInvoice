@@ -50,13 +50,18 @@ export const PENDING_TTL_SECONDS = 90 * 24 * 60 * 60;
 /**
  * Accept both naming conventions:
  *  - UPSTASH_REDIS_REST_URL / _TOKEN  (Upstash native / manual setup)
+ *  - TWM_INVOICES_KV_REST_API_URL / _TOKEN  (current Marketplace store, prefixed)
  *  - KV_REST_API_URL / _TOKEN         (Vercel Marketplace integration)
  */
 export function redisEnv(): { url: string; token: string } | null {
   const url =
-    process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL || "";
+    process.env.UPSTASH_REDIS_REST_URL ||
+    process.env.TWM_INVOICES_KV_REST_API_URL ||
+    process.env.KV_REST_API_URL || "";
   const token =
-    process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN || "";
+    process.env.UPSTASH_REDIS_REST_TOKEN ||
+    process.env.TWM_INVOICES_KV_REST_API_TOKEN ||
+    process.env.KV_REST_API_TOKEN || "";
   return url && token ? { url, token } : null;
 }
 

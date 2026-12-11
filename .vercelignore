@@ -1,0 +1,7 @@
+node_modules
+.next
+.next-local
+electron
+data/*.json
+scripts
+.env*
